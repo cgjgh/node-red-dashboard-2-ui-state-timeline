@@ -74,7 +74,7 @@ npm install @cgjgh/node-red-dashboard-2-ui-state-timeline
 
 #### Payload Field Explanations
 
-- `time`: Unix timestamp in milliseconds (e.g., `1710000000000`)
+- `time`: Unix timestamp in milliseconds since the Unix epoch (January 1, 1970, 00:00:00 UTC) (e.g., `1710000000000`)
 - `state`: Value matching one of your configured states (e.g., `"on"`)
 
 #### Single State Change (Object)
@@ -130,7 +130,7 @@ or
 If the payload is a direct value (not an object or array), it must match both the value and type of one of your configured states. Otherwise, the message will be ignored and an error will be logged.
 
 - The node will build the timeline from the provided state changes.
-- Timestamps must be in milliseconds (JavaScript Date format).
+- Timestamps must be in milliseconds since the Unix epoch (January 1, 1970, 00:00:00 UTC).
 
 ### Output
 
