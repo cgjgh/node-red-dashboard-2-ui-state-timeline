@@ -1,78 +1,176 @@
+const fs = require('fs')
+const path = require('path')
+
+const UNIT_MAP = {
+    s: 1,
+    sec: 1,
+    secs: 1,
+    second: 1,
+    seconds: 1,
+    m: 60,
+    min: 60,
+    mins: 60,
+    minute: 60,
+    minutes: 60,
+    h: 3600,
+    hr: 3600,
+    hrs: 3600,
+    hour: 3600,
+    hours: 3600,
+    d: 86400,
+    day: 86400,
+    days: 86400,
+    w: 604800,
+    wk: 604800,
+    wks: 604800,
+    week: 604800,
+    weeks: 604800
+}
+
+/**
+ * Helper to map hex color to Node-RED status fill color
+ * @param {string} hex - Hex color code (with or without #)
+ * @returns {string} - Node-RED status fill color name
+ */
+function mapHexToStatusFill (hex) {
+    if (!hex) return 'grey'
+    hex = hex.replace('#', '')
+    const r = parseInt(hex.substring(0, 2), 16)
+    const g = parseInt(hex.substring(2, 4), 16)
+    const b = parseInt(hex.substring(4, 6), 16)
+    const colors = {
+        red: [255, 0, 0],
+        green: [0, 128, 0],
+        yellow: [255, 255, 0],
+        blue: [0, 0, 255],
+        grey: [153, 153, 153]
+    }
+    let minDist = Infinity
+    let nearest = 'grey'
+    for (const [name, rgb] of Object.entries(colors)) {
+        const dist = Math.sqrt(
+            Math.pow(r - rgb[0], 2) +
+            Math.pow(g - rgb[1], 2) +
+            Math.pow(b - rgb[2], 2)
+        )
+        if (dist < minDist) {
+            minDist = dist
+            nearest = name
+        }
+    }
+    return nearest
+}
+
+/**
+ * Parse a range limit unit (seconds number, numeric string, or unit name) into seconds.
+ * @param {string|number} unit - Unit specification (e.g. 3600, '3600', 'hours', 'days').
+ * @returns {number|null} - Number of seconds, or null if invalid.
+ */
+function parseRangeLimitUnit (unit) {
+    if (unit === null || unit === undefined || unit === '') {
+        return null
+    }
+    if (typeof unit === 'number') {
+        return Number.isFinite(unit) && unit > 0 ? unit : null
+    }
+    if (typeof unit === 'string') {
+        const trimmed = unit.trim()
+        if (!trimmed) return null
+        const numeric = Number(trimmed)
+        if (!isNaN(numeric) && Number.isFinite(numeric) && numeric > 0) {
+            return numeric
+        }
+        const mapped = UNIT_MAP[trimmed.toLowerCase()]
+        return mapped || null
+    }
+    return null
+}
+
+/**
+ * Compute time window duration in milliseconds.
+ * @param {number|string} rangeLimit
+ * @param {number|string} rangeLimitUnit
+ * @returns {number}
+ */
+function getWindowMs (rangeLimit, rangeLimitUnit) {
+    const limit = Number(rangeLimit)
+    const unit = parseRangeLimitUnit(rangeLimitUnit)
+    if (Number.isFinite(limit) && limit > 0 && unit && unit > 0) {
+        return limit * unit * 1000
+    }
+    return 0
+}
+
+/**
+ * Filter segments by a time window (ms) and clip start times of partially overlapping segments.
+ * @param {Array} segments - Array of { start, end, state }
+ * @param {number} windowMs - Window duration in milliseconds
+ * @returns {Array}
+ */
+function filterSegmentsByWindowMs (segments, windowMs) {
+    if (!windowMs || windowMs <= 0) return segments
+    const now = Date.now()
+    const windowStart = now - windowMs
+    const filtered = []
+
+    for (const seg of segments) {
+        if (seg.end < windowStart) {
+            continue
+        }
+        if (seg.start >= windowStart) {
+            filtered.push(seg)
+        } else if (seg.start < windowStart && seg.end >= windowStart) {
+            filtered.push({
+                ...seg,
+                start: windowStart
+            })
+        }
+    }
+    return filtered
+}
+
+/**
+ * Format internal numeric segments to ISO string payloads for Dashboard / output messages.
+ * @param {Array} segments
+ * @returns {Array}
+ */
+function formatSegmentsForOutput (segments) {
+    return segments.map(segment => ({
+        start: new Date(segment.start).toISOString(),
+        end: new Date(segment.end).toISOString(),
+        state: segment.state
+    }))
+}
+
+/**
+ * Compare two state values (supports primitives and plain objects/arrays).
+ * @param {*} a
+ * @param {*} b
+ * @returns {boolean}
+ */
+function stateValuesEqual (a, b) {
+    if (a === b) return true
+    if (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
+        try {
+            return JSON.stringify(a) === JSON.stringify(b)
+        } catch (_err) {
+            return false
+        }
+    }
+    return false
+}
+
+/**
+ * Find the matching state configuration entry for a given state value.
+ * @param {Array} states
+ * @param {*} value
+ * @returns {object|undefined}
+ */
+function findStateConfig (states, value) {
+    return (states || []).find(s => stateValuesEqual(s.value, value))
+}
+
 module.exports = function (RED) {
-    /**
-     * Helper to map hex color to Node-RED status fill color
-     * @param {string} hex - Hex color code (with or without #)
-     * @returns {string} - Node-RED status fill color name
-     */
-    function mapHexToStatusFill (hex) {
-        if (!hex) return 'grey'
-        // Remove hash if present
-        hex = hex.replace('#', '')
-        // Convert to RGB
-        const r = parseInt(hex.substring(0, 2), 16)
-        const g = parseInt(hex.substring(2, 4), 16)
-        const b = parseInt(hex.substring(4, 6), 16)
-        // Calculate distance to allowed colors
-        const colors = {
-            red: [255, 0, 0],
-            green: [0, 128, 0],
-            yellow: [255, 255, 0],
-            blue: [0, 0, 255],
-            grey: [153, 153, 153]
-        }
-        let minDist = Infinity
-        let nearest = 'grey'
-        for (const [name, rgb] of Object.entries(colors)) {
-            const dist = Math.sqrt(
-                Math.pow(r - rgb[0], 2) +
-                Math.pow(g - rgb[1], 2) +
-                Math.pow(b - rgb[2], 2)
-            )
-            if (dist < minDist) {
-                minDist = dist
-                nearest = name
-            }
-        }
-        return nearest
-    }
-
-    /**
-     * Helper to filter segments by time window (rangeLimit * rangeLimitUnit seconds)
-     * and adjust start times of segments that partially overlap the window's beginning.
-     * @param {Array} segments - Array of {start, end, state}
-     * @param {number} rangeLimit - Number of units (e.g., 24)
-     * @param {string|number} rangeLimitUnit - Unit in seconds (e.g., 3600)
-     * @returns {Array} - Filtered and adjusted segments
-     */
-    function filterSegmentsByRange (segments, rangeLimit, rangeLimitUnit) {
-        if (!rangeLimit || !rangeLimitUnit) return segments
-        const now = Date.now()
-        const windowMs = Number(rangeLimit) * Number(rangeLimitUnit) * 1000
-        const windowStart = now - windowMs
-
-        const filteredAndAdjustedSegments = []
-
-        for (const seg of segments) {
-            // Case 1: Segment is entirely outside (before) the window
-            if (seg.end < windowStart) {
-                continue // Skip this segment
-            }
-
-            // Case 2: Segment is entirely within the window or ends after the window
-            if (seg.start >= windowStart) {
-                filteredAndAdjustedSegments.push(seg)
-            } else if (seg.start < windowStart && seg.end >= windowStart) {
-                // Case 3: Segment starts before the window but ends within or after the window
-
-                filteredAndAdjustedSegments.push({
-                    ...seg,
-                    start: windowStart // Adjust start time to the beginning of the window
-                })
-            }
-        }
-        return filteredAndAdjustedSegments
-    }
-
     function StateTimelineNode (config) {
         RED.nodes.createNode(this, config)
         const node = this
@@ -84,19 +182,22 @@ module.exports = function (RED) {
             text: 'none'
         })
 
-        // loop over the options and ensure we've got the correct types for each option
+        // Evaluate configured state values to their configured types
+        config.states = Array.isArray(config.states) ? config.states : []
         config.states.forEach(state => {
-            state.value = RED.util.evaluateNodeProperty(state.value, state.valueType, node)
+            if (state && state.valueType && typeof state.value === 'string') {
+                state.value = RED.util.evaluateNodeProperty(state.value, state.valueType, node)
+            }
         })
 
-        // Build allowedStates and a map of value types for type checking
-        const allowedStates = (config.states || []).map(state => state.value)
-        const allowedStateTypes = {}
-        for (const state of config.states || []) {
-            allowedStateTypes[state.value] = state.valueType
-        }
+        // Expose server-side time zone and defaults for the Dashboard client
+        config.serverTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+        config.timeZone = config.timeZone || 'browser'
+        config.customTimeZone = config.customTimeZone || ''
+        config.outputOnClick = !!config.outputOnClick
+        config.liveUpdateInterval = Math.max(1, Number(config.liveUpdateInterval) || 5)
 
-        // Retrieve the dashboard group
+        // Retrieve the dashboard group and base
         const group = RED.nodes.getNode(config.group)
         if (!group) {
             node.error('No group configured')
@@ -117,237 +218,289 @@ module.exports = function (RED) {
             })
             return
         }
-        // Internal state to store segments
-        let segments = [] // Array of { start: number, end: number, state: string }
-        let currentState = null // Tracks the current pending state (e.g., { time, state })
-        let lastTimestamp = null // Tracks the last processed timestamp for validation
 
-        // Try to restore previous state from store
-        if (base && base.stores && base.stores.data && typeof base.stores.data.get === 'function') {
+        // Mutable runtime configuration (supports dynamic overrides via msg.ui_update)
+        let activeStates = config.states.map(s => ({ ...s }))
+        let liveUpdate = !!config.liveUpdate
+        let liveUpdateInterval = config.liveUpdateInterval
+        let activeRangeLimit = Number(config.rangeLimit) || 24
+        let activeRangeLimitUnit = parseRangeLimitUnit(config.rangeLimitUnit) || 3600
+
+        // Restore any previously set dynamic state if redeploying partially
+        const savedDynamicState = base.stores?.state && typeof base.stores.state.getAll === 'function'
+            ? base.stores.state.getAll(node.id)
+            : null
+        if (savedDynamicState) {
+            if (Array.isArray(savedDynamicState.states) && savedDynamicState.states.length > 0) {
+                activeStates = savedDynamicState.states.map(s => ({ ...s }))
+            }
+            if (typeof savedDynamicState.liveUpdate === 'boolean') {
+                liveUpdate = savedDynamicState.liveUpdate
+            }
+            if (Number(savedDynamicState.liveUpdateInterval) >= 1) {
+                liveUpdateInterval = Number(savedDynamicState.liveUpdateInterval)
+            }
+            if (Number(savedDynamicState.rangeLimit) > 0) {
+                activeRangeLimit = Number(savedDynamicState.rangeLimit)
+            }
+            const parsedSavedUnit = parseRangeLimitUnit(savedDynamicState.rangeLimitUnit)
+            if (parsedSavedUnit) {
+                activeRangeLimitUnit = parsedSavedUnit
+            }
+        }
+
+        // Retain at least the largest window requested during this node's lifetime
+        // so narrowing then re-widening the timeframe via msg.ui_update preserves history.
+        let maxRetentionMs = getWindowMs(activeRangeLimit, activeRangeLimitUnit)
+
+        // Internal state
+        let segments = [] // Array of { start: number, end: number, state: * }
+        let currentState = null // { time: number, state: * }
+        let lastTimestamp = null // number | null
+
+        // Persistent state file setup (enabled by default; backwards compatible)
+        const persistState = config.persistState !== false
+        const safeId = String(node.id).replace(/[^a-zA-Z0-9._-]/g, '_')
+        const stateFilePath = (persistState && RED.settings && RED.settings.userDir)
+            ? path.join(RED.settings.userDir, 'ui-state-timeline-state', `${safeId}.json`)
+            : null
+
+        let persistTimer = null
+        let lastDiskWriteTime = 0
+
+        function updateNodeStatus () {
+            if (currentState && currentState.state !== null && currentState.state !== undefined) {
+                const stateConfig = findStateConfig(activeStates, currentState.state)
+                const hexColor = stateConfig && stateConfig.color ? stateConfig.color : '#009933'
+                node.status({
+                    shape: 'dot',
+                    fill: mapHexToStatusFill(hexColor),
+                    text: String(currentState.state)
+                })
+            } else {
+                node.status({
+                    shape: 'dot',
+                    fill: 'grey',
+                    text: 'none'
+                })
+            }
+        }
+
+        function writePersistedStateSync () {
+            if (!stateFilePath) return
+            try {
+                fs.mkdirSync(path.dirname(stateFilePath), { recursive: true })
+                const payload = JSON.stringify({
+                    version: 1,
+                    segments,
+                    currentState,
+                    lastTimestamp
+                })
+                const tmpPath = `${stateFilePath}.tmp`
+                fs.writeFileSync(tmpPath, payload, 'utf8')
+                try {
+                    fs.renameSync(tmpPath, stateFilePath)
+                } catch (_renameErr) {
+                    fs.writeFileSync(stateFilePath, payload, 'utf8')
+                    try {
+                        if (fs.existsSync(tmpPath)) {
+                            fs.unlinkSync(tmpPath)
+                        }
+                    } catch (_cleanupErr) {
+                        // Ignore temp cleanup error
+                    }
+                }
+                lastDiskWriteTime = Date.now()
+            } catch (err) {
+                node.warn(`Failed to persist timeline state: ${err.message}`)
+            }
+        }
+
+        function schedulePersist (immediate) {
+            if (!stateFilePath) return
+            if (immediate) {
+                if (persistTimer) {
+                    clearTimeout(persistTimer)
+                    persistTimer = null
+                }
+                persistTimer = setTimeout(() => {
+                    persistTimer = null
+                    writePersistedStateSync()
+                }, 250)
+            } else if (Date.now() - lastDiskWriteTime >= 30000) {
+                if (!persistTimer) {
+                    persistTimer = setTimeout(() => {
+                        persistTimer = null
+                        writePersistedStateSync()
+                    }, 250)
+                }
+            }
+        }
+
+        function loadPersistedState () {
+            if (!stateFilePath) return null
+            try {
+                if (!fs.existsSync(stateFilePath)) return null
+                const raw = fs.readFileSync(stateFilePath, 'utf8')
+                const parsed = JSON.parse(raw)
+                if (!parsed || !Array.isArray(parsed.segments)) return null
+                const restoredSegments = parsed.segments
+                    .map(seg => ({
+                        start: new Date(seg.start).getTime(),
+                        end: new Date(seg.end).getTime(),
+                        state: seg.state
+                    }))
+                    .filter(seg => !isNaN(seg.start) && !isNaN(seg.end) && seg.state !== undefined)
+                return {
+                    segments: restoredSegments,
+                    currentState: parsed.currentState || null,
+                    lastTimestamp: typeof parsed.lastTimestamp === 'number' ? parsed.lastTimestamp : null
+                }
+            } catch (err) {
+                node.warn(`Failed to load persisted timeline state: ${err.message}`)
+                return null
+            }
+        }
+
+        function deletePersistedState () {
+            if (!stateFilePath) return
+            try {
+                if (fs.existsSync(stateFilePath)) {
+                    fs.unlinkSync(stateFilePath)
+                }
+                const tmpPath = `${stateFilePath}.tmp`
+                if (fs.existsSync(tmpPath)) {
+                    fs.unlinkSync(tmpPath)
+                }
+            } catch (err) {
+                node.warn(`Failed to remove persisted timeline state: ${err.message}`)
+            }
+        }
+
+        // Restore previous state from disk file first, then fallback to in-memory datastore
+        const persisted = loadPersistedState()
+        if (persisted) {
+            segments = filterSegmentsByWindowMs(persisted.segments, maxRetentionMs)
+            if (segments.length > 0) {
+                const lastSegment = segments[segments.length - 1]
+                currentState = {
+                    time: lastSegment.end !== undefined ? lastSegment.end : lastSegment.start,
+                    state: lastSegment.state
+                }
+                lastTimestamp = typeof persisted.lastTimestamp === 'number'
+                    ? persisted.lastTimestamp
+                    : currentState.time
+            } else {
+                currentState = null
+                lastTimestamp = null
+            }
+        } else if (base.stores?.data && typeof base.stores.data.get === 'function') {
             const lastMsg = base.stores.data.get(node.id)
             if (lastMsg && lastMsg.payload && Array.isArray(lastMsg.payload.stateData)) {
-                // Restore segments
-                segments = lastMsg.payload.stateData.map(seg => ({
-                    start: new Date(seg.start).getTime(),
-                    end: new Date(seg.end).getTime(),
-                    state: seg.state
-                }))
-                // Restore currentState from last segment if available
+                segments = filterSegmentsByWindowMs(
+                    lastMsg.payload.stateData.map(seg => ({
+                        start: new Date(seg.start).getTime(),
+                        end: new Date(seg.end).getTime(),
+                        state: seg.state
+                    })),
+                    maxRetentionMs
+                )
                 if (segments.length > 0) {
                     const lastSegment = segments[segments.length - 1]
                     currentState = {
                         time: lastSegment.end !== undefined ? lastSegment.end : lastSegment.start,
                         state: lastSegment.state
                     }
-
-                    // Update node status to reflect the restored state
-                    const stateConfig = (config.states || []).find(s => s.value === currentState.state)
-                    const hexColor = stateConfig && stateConfig.color ? stateConfig.color : '#009933' // fallback to green
-                    const stateColor = mapHexToStatusFill(hexColor)
-                    const stateText = String(currentState.state)
-
-                    node.status({
-                        shape: 'dot',
-                        fill: stateColor,
-                        text: stateText
-                    })
+                    lastTimestamp = currentState.time
                 }
             }
         }
 
-        // Optional configuration to update the end time of the last segment every minute
-        const liveUpdate = config.liveUpdate || false
-
-        // Range limit config
-        const rangeLimit = Number(config.rangeLimit) || 24
-        const rangeLimitUnit = Number(config.rangeLimitUnit) || 3600
-
-        // Set up a minute interval to process the current state
-        const intervalId = setInterval(() => {
-            // Only update if liveUpdate is enabled and if we have a current state
-            if (liveUpdate) {
-                if (currentState) {
-                    const now = Date.now()
-                    if (segments.length > 0 && segments[segments.length - 1].state === currentState.state) {
-                    // Update the end time of the last segment if the state is unchanged
-                        segments[segments.length - 1].end = now
+        // Populate Dashboard datastore with restored data so widget-load serves it after restart
+        if (segments.length > 0) {
+            const activeWindowMs = getWindowMs(activeRangeLimit, activeRangeLimitUnit)
+            const displayed = filterSegmentsByWindowMs(segments, activeWindowMs)
+            if (base.stores?.data && typeof base.stores.data.save === 'function') {
+                base.stores.data.save(base, node, {
+                    payload: {
+                        stateData: formatSegmentsForOutput(displayed)
                     }
-                }
-                // Filter segments for the configured range and remove old ones from memory
-                segments = filterSegmentsByRange(segments, rangeLimit, rangeLimitUnit)
-                const msg = { payload: { stateData: segments } }
-                base.stores.data.save(base, node, msg)
-                base.emit('widget-sync:' + node.id, msg, node, null) // let all other connect clients now about the value change
+                })
             }
-        }, 5000) // 5000 milliseconds = 5 seconds
+            updateNodeStatus()
+        }
 
-        // Clean up interval on node close
-        node.on('close', function () {
-            clearInterval(intervalId)
-        })
+        // Live update timer management
+        let intervalId = null
 
-        // Process incoming messages
-        node.on('input', function (msg) {
-            try {
-                // Handle dynamic property updates via msg.ui_update
-                const updates = msg.ui_update
-                if (updates) {
-                    if (typeof updates.title !== 'undefined') {
-                        base.stores.state.set(base, node, msg, 'title', updates.title)
-                    }
-                    if (typeof updates.barHeight !== 'undefined') {
-                        base.stores.state.set(base, node, msg, 'barHeight', updates.barHeight)
-                    }
-                    if (typeof updates.colorMap !== 'undefined') {
-                        base.stores.state.set(base, node, msg, 'colorMap', updates.colorMap)
-                    }
-                    if (typeof updates.timeFormat !== 'undefined') {
-                        base.stores.state.set(base, node, msg, 'timeFormat', updates.timeFormat)
-                    }
-                    if (typeof updates.minTimeLabelGap !== 'undefined') {
-                        base.stores.state.set(base, node, msg, 'minTimeLabelGap', updates.minTimeLabelGap)
-                    }
-                    if (typeof updates.updateEndTime !== 'undefined') {
-                        base.stores.state.set(base, node, msg, 'updateEndTime', updates.updateEndTime)
-                    }
-                    if (typeof updates.showTimeMarkers !== 'undefined') {
-                        base.stores.state.set(base, node, msg, 'showTimeMarkers', updates.showTimeMarkers)
-                    }
-                    if (typeof updates.showOnlyStartEndTimes !== 'undefined') {
-                        base.stores.state.set(base, node, msg, 'showOnlyStartEndTimes', updates.showOnlyStartEndTimes)
-                    }
+        function tickLiveUpdate () {
+            if (segments.length === 0 && !currentState) {
+                return
+            }
+            const now = Date.now()
+            if (currentState && segments.length > 0 && stateValuesEqual(segments[segments.length - 1].state, currentState.state)) {
+                segments[segments.length - 1].end = now
+                currentState.time = now
+                lastTimestamp = now
+            }
+
+            segments = filterSegmentsByWindowMs(segments, maxRetentionMs)
+            if (segments.length === 0) {
+                currentState = null
+                lastTimestamp = null
+                updateNodeStatus()
+            }
+
+            const activeWindowMs = getWindowMs(activeRangeLimit, activeRangeLimitUnit)
+            const displayed = filterSegmentsByWindowMs(segments, activeWindowMs)
+            const syncMsg = {
+                payload: {
+                    stateData: formatSegmentsForOutput(displayed)
                 }
+            }
+            base.stores.data.save(base, node, syncMsg)
+            base.emit('widget-sync:' + node.id, syncMsg, node, null)
+            schedulePersist(false)
+        }
 
-                // Handle message payload
-                const payload = msg.payload
-                if (payload === null || typeof payload === 'undefined') { // Modified to catch undefined as well
-                    node.error('No payload provided in message', msg)
-                    return
-                }
+        function startLiveUpdateTimer () {
+            if (intervalId) {
+                clearInterval(intervalId)
+                intervalId = null
+            }
+            if (liveUpdate) {
+                intervalId = setInterval(tickLiveUpdate, liveUpdateInterval * 1000)
+            }
+        }
 
-                let processedInput = false // Flag to track if input was processed
+        startLiveUpdateTimer()
 
-                if (Array.isArray(payload)) {
-                    // Array input: [{"time": number, "state": string}, ...]
-                    segments = processArrayInput(payload)
-                    processedInput = true
-                } else if (
-                    typeof payload === 'object' &&
-                    payload !== null &&
-                    payload.time !== undefined &&
-                    payload.state !== undefined &&
-                    payload.state !== null &&
-                    payload.state !== ''
-                ) {
-                    // Single state input: {"time": number, "state": string}
-                    processSingleInput(payload)
-                    processedInput = true
-                } else if (
-                    // Accept direct state value (string, number, boolean) as payload
-                    (
-                        typeof payload === 'string' ||
-                        typeof payload === 'number' ||
-                        typeof payload === 'boolean'
-                    ) &&
-                    String(payload).trim() !== ''
-                ) {
-                    // Validate against allowedStates
-                    if (allowedStates.length > 0 && !allowedStates.includes(payload)) {
-                        node.error(`Invalid state '${payload}' provided. Allowed values are: ${allowedStates.join(', ')}. Input ignored.`, msg)
-                        return
-                    }
+        // Clean up timer and flush or delete persisted state on node close
+        node.on('close', function (removed, done) {
+            let isRemoved = removed
+            let callback = done
+            if (typeof removed === 'function') {
+                callback = removed
+                isRemoved = false
+            }
 
-                    // Type check: Verify the payload matches the expected type for this state
-                    const expectedType = allowedStateTypes[payload]
-                    let typeOk = false
+            if (intervalId) {
+                clearInterval(intervalId)
+                intervalId = null
+            }
+            if (persistTimer) {
+                clearTimeout(persistTimer)
+                persistTimer = null
+            }
 
-                    if (expectedType) {
-                        switch (expectedType) {
-                        case 'str':
-                            typeOk = typeof payload === 'string'
-                            break
-                        case 'num':
-                            typeOk = typeof payload === 'number'
-                            break
-                        case 'bool':
-                            typeOk = typeof payload === 'boolean'
-                            break
-                        default:
-                            // Accept as fallback
-                            typeOk = true
-                        }
+            if (isRemoved) {
+                deletePersistedState()
+            } else if (persistState) {
+                writePersistedStateSync()
+            }
 
-                        if (!typeOk) {
-                            node.error(`State value '${payload}' is not of expected type '${expectedType}'. Input ignored.`, msg)
-                            return
-                        }
-                    }
-
-                    // Use current time
-                    const newPayload = {
-                        time: Date.now(),
-                        state: payload
-                    }
-                    processSingleInput(newPayload)
-                    processedInput = true
-                } else {
-                    node.error('Invalid payload format. Expected object with time/state, an array of such objects, or a non-empty string/number/boolean.', msg)
-                    return
-                }
-
-                if (processedInput) {
-                    // Remove old segments from memory
-                    segments = filterSegmentsByRange(segments, rangeLimit, rangeLimitUnit)
-                    // Set msg.payload.segments with the current segments
-                    // Ensure segments are always mapped to ISOString, even for string input
-                    msg.payload = {
-                        stateData: segments.map(segment => ({
-                            start: new Date(segment.start).toISOString(),
-                            end: new Date(segment.end).toISOString(),
-                            state: segment.state
-                        }))
-                    }
-                }
-
-                if (segments.length > 0) {
-                    const lastSegment = segments[segments.length - 1]
-                    if (!currentState) {
-                        currentState = {}
-                    }
-                    currentState.time = lastSegment.end !== undefined ? lastSegment.end : lastSegment.start
-                    currentState.state = lastSegment.state
-                }
-
-                // Update status with the color and value of the current state
-                let stateColor = 'grey' // default
-                let stateText = 'none'
-
-                if (currentState && currentState.state !== null) {
-                    // Try to find the color from the states config if available
-                    const stateConfig = (config.states || []).find(s => s.value === currentState.state)
-                    const hexColor = stateConfig && stateConfig.color ? stateConfig.color : '#009933' // fallback to green
-                    stateColor = mapHexToStatusFill(hexColor)
-                    stateText = String(currentState.state)
-                }
-
-                node.status({
-                    shape: 'dot',
-                    fill: stateColor,
-                    text: stateText
-                })
-
-                base.stores.data.save(base, node, msg)
-                base.emit('widget-sync:' + node.id, msg, node, null) // let all other connect clients now about the value change
-
-                // Forward the message to the dashboard
-                node.send(msg)
-            } catch (err) {
-                node.error(`Error processing message: ${err.message}`, msg)
-                node.status({
-                    shape: 'ring',
-                    fill: 'red',
-                    text: 'error'
-                })
+            if (typeof callback === 'function') {
+                callback()
             }
         })
 
@@ -356,100 +509,76 @@ module.exports = function (RED) {
          * to the `segments` array.
          *
          * @param {object} data - The input data object.
-         * @param {number} data.time - The timestamp of the state occurrence (e.g., milliseconds).
-         * @param {string|number|boolean} data.state - The state value at the given time.
+         * @param {number} data.time - The timestamp of the state occurrence (milliseconds).
+         * @param {*} data.state - The state value at the given time.
+         * @returns {boolean} - Whether the input was accepted.
          */
         function processSingleInput (data) {
             const { time, state } = data
-            // --- Validation ---
-            // Validate time and state
-            if (typeof time !== 'number' || state === undefined || state === null || String(state).trim() === '') {
+            if (typeof time !== 'number' || isNaN(time) || state === undefined || state === null || String(state).trim() === '') {
                 node.error('Invalid input: "time" must be a number and "state" must be provided and non-empty.')
-                return // Stop processing this invalid input
+                return false
             }
 
             if (lastTimestamp !== null) {
                 if (time < lastTimestamp) {
                     node.error(`Timestamp ${time} is earlier than the last processed timestamp ${lastTimestamp}. Input ignored.`)
-                    return // Ignore out-of-order input
+                    return false
                 }
-                // Allow processing the same timestamp only if the state is different (instantaneous change)
-                if (time === lastTimestamp && currentState && state === currentState.state) {
+                if (time === lastTimestamp && currentState && stateValuesEqual(state, currentState.state)) {
                     node.debug(`Ignoring duplicate state '${state}' at identical timestamp ${time}.`)
-                    return // Ignore redundant input (same state, same time)
+                    return false
                 }
             }
 
-            // Validate against allowed states if configured
-            if (allowedStates && allowedStates.length > 0 && !allowedStates.includes(state)) {
-                node.error(`Invalid state '${state}' provided at time ${time}. Allowed values are: ${allowedStates.join(', ')}. Input ignored.`)
-                return // Ignore invalid state
+            if (activeStates.length > 0 && !findStateConfig(activeStates, state)) {
+                const allowedLabels = activeStates.map(s => s.value).join(', ')
+                node.error(`Invalid state '${state}' provided at time ${time}. Allowed values are: ${allowedLabels}. Input ignored.`)
+                return false
             }
-            // --- End Validation ---
 
-            // --- Core State Transition Logic ---
-            // Get the last segment, if any
             const lastSegment = segments.length > 0 ? segments[segments.length - 1] : null
 
-            if (lastSegment && state === lastSegment.state) {
-                // State is the same as the last segment's state.
-                // Update the end time of the last segment.
+            if (lastSegment && stateValuesEqual(state, lastSegment.state)) {
                 if (time >= lastSegment.end) {
                     lastSegment.end = time
                     node.debug(`State '${state}' continued. Updated end time to ${time}.`)
                 } else {
                     node.error(`Received same state '${state}' at time ${time}, which is before the current segment end time ${lastSegment.end}. Ignoring update.`)
-                    return
+                    return false
                 }
             } else {
-                // State has changed, or this is the first segment.
-
-                // --- Time Validation ---
-                // Ensure the new state doesn't start before the previous one ended.
                 if (lastSegment && time < lastSegment.end) {
                     node.error(`Cannot start new state '${state}' at time ${time} because it's before the previous segment ended at ${lastSegment.end}. Ignoring message.`)
-                    return // Ignore message that would create overlapping segments
+                    return false
                 }
-                // --- End Time Validation ---
-
-                // --- Update Previous Segment (if applicable) ---
                 if (lastSegment) {
-                    // Set the end time of the *previous* segment to the start time of the *new* one.
                     lastSegment.end = time
                     node.debug(`Finalized previous segment (state '${lastSegment.state}') end time to ${time}.`)
                 }
-                // --- End Update Previous Segment ---
-
-                // --- Create and Add New Segment ---
-                const newSegment = {
-                    start: time, // Start time is the current message's time
-                    end: time, // Initial end time is the same as start time
+                segments.push({
+                    start: time,
+                    end: time,
                     state
-                }
-                segments.push(newSegment)
+                })
                 node.debug(`New state '${state}' started. Added new segment starting at ${time}.`)
-                // --- End Create and Add New Segment ---
             }
-            // --- End Core State Transition Logic ---
 
-            // Update the last timestamp processed successfully
             lastTimestamp = time
+            return true
         }
 
         /**
-         * Processes an array of state inputs, updating the segments array.
-         * Handles variable states, validates input, and ensures non-overlapping segments.
-         * @param {Array} array - Array of {time, state}
-         * @returns {Array} - Filtered segments within the window
+         * Processes an array of state inputs, returning validated segments within retention window.
+         * @param {Array} array - Array of { time, state }
+         * @returns {Array|null} - Segments array, or null if input is invalid
          */
         function processArrayInput (array) {
-            // Validate array items
-            if (!Array.isArray(array) || !array.every(item => typeof item.time === 'number' && item.state !== undefined && item.state !== null && String(item.state).trim() !== '')) {
+            if (!Array.isArray(array) || !array.every(item => item && typeof item.time === 'number' && !isNaN(item.time) && item.state !== undefined && item.state !== null && String(item.state).trim() !== '')) {
                 node.error('Invalid array input: All items must have time (number) and non-empty state.')
-                return []
+                return null
             }
 
-            // Sort by time to ensure chronological order
             const sorted = array.slice().sort((a, b) => a.time - b.time)
             const newSegments = []
             let lastSegment = null
@@ -458,35 +587,24 @@ module.exports = function (RED) {
             for (const item of sorted) {
                 const { time, state } = item
 
-                // --- Validation ---
-                // Redundant check as it's covered by array.every above, but kept for clarity if individual items are ever processed differently.
-                if (typeof time !== 'number' || state === undefined || state === null || String(state).trim() === '') {
-                    node.error('Invalid input in array: "time" must be a number and "state" must be provided and non-empty.')
-                    continue
-                }
-
                 if (lastTimestampLocal !== null) {
                     if (time < lastTimestampLocal) {
                         node.error(`Timestamp ${time} is earlier than the last processed timestamp ${lastTimestampLocal}. Input ignored.`)
                         continue
                     }
-                    if (time === lastTimestampLocal && lastSegment && state === lastSegment.state) {
+                    if (time === lastTimestampLocal && lastSegment && stateValuesEqual(state, lastSegment.state)) {
                         node.debug(`Ignoring duplicate state '${state}' at identical timestamp ${time} in array.`)
                         continue
                     }
                 }
 
-                // Validate against allowed states if configured
-                if (allowedStates && allowedStates.length > 0 && !allowedStates.includes(state)) {
-                    node.error(`Invalid state '${state}' provided at time ${time} in array. Allowed values are: ${allowedStates.join(', ')}. Input ignored.`)
+                if (activeStates.length > 0 && !findStateConfig(activeStates, state)) {
+                    const allowedLabels = activeStates.map(s => s.value).join(', ')
+                    node.error(`Invalid state '${state}' provided at time ${time} in array. Allowed values are: ${allowedLabels}. Input ignored.`)
                     continue
                 }
-                // --- End Validation ---
 
-                // --- Core State Transition Logic ---
-                if (lastSegment && state === lastSegment.state) {
-                    // State is the same as the last segment's state.
-                    // Update the end time of the last segment.
+                if (lastSegment && stateValuesEqual(state, lastSegment.state)) {
                     if (time >= lastSegment.end) {
                         lastSegment.end = time
                         node.debug(`State '${state}' continued in array. Updated end time to ${time}.`)
@@ -495,23 +613,14 @@ module.exports = function (RED) {
                         continue
                     }
                 } else {
-                    // State has changed, or this is the first segment.
-
-                    // --- Time Validation ---
                     if (lastSegment && time < lastSegment.end) {
                         node.error(`Cannot start new state '${state}' at time ${time} in array because it's before the previous segment ended at ${lastSegment.end}. Ignoring message.`)
                         continue
                     }
-                    // --- End Time Validation ---
-
-                    // --- Update Previous Segment (if applicable) ---
                     if (lastSegment) {
                         lastSegment.end = time
                         node.debug(`Finalized previous segment (state '${lastSegment.state}') end time to ${time} in array.`)
                     }
-                    // --- End Update Previous Segment ---
-
-                    // --- Create and Add New Segment ---
                     const newSegment = {
                         start: time,
                         end: time,
@@ -520,34 +629,279 @@ module.exports = function (RED) {
                     newSegments.push(newSegment)
                     lastSegment = newSegment
                     node.debug(`New state '${state}' started in array. Added new segment starting at ${time}.`)
-                    // --- End Create and Add New Segment ---
                 }
                 lastTimestampLocal = time
             }
 
-            // Filter out segments older than the window
-            return filterSegmentsByRange(newSegments, rangeLimit, rangeLimitUnit)
+            const retained = filterSegmentsByWindowMs(newSegments, maxRetentionMs)
+            if (retained.length > 0) {
+                const lastRetained = retained[retained.length - 1]
+                lastTimestamp = lastRetained.end !== undefined ? lastRetained.end : lastRetained.start
+            } else {
+                lastTimestamp = null
+            }
+            return retained
         }
 
-        // Event handlers for dashboard registration
+        // Event handlers for Dashboard 2.0 registration
         const evts = {
-            beforeSend: function (msg) {
-                // Handled in node.on('input') above
-                return msg
+            onAction: true,
+            onInput: function (msg, send) {
+                try {
+                    const updates = msg.ui_update
+                    let rangeChanged = false
+                    let timerNeedsRestart = false
+                    let statesChanged = false
+
+                    if (updates && typeof updates === 'object') {
+                        if (typeof updates.label !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'label', updates.label)
+                        } else if (typeof updates.title !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'label', updates.title)
+                        }
+
+                        if (typeof updates.barHeight !== 'undefined') {
+                            const bh = Number(updates.barHeight)
+                            if (Number.isFinite(bh) && bh > 0) {
+                                base.stores.state.set(base, node, msg, 'barHeight', bh)
+                            }
+                        }
+
+                        if (Array.isArray(updates.states) && updates.states.length > 0) {
+                            const normalizedStates = updates.states.map(s => {
+                                const copy = { ...s }
+                                if (copy.valueType && typeof copy.value === 'string') {
+                                    copy.value = RED.util.evaluateNodeProperty(copy.value, copy.valueType, node)
+                                }
+                                return copy
+                            })
+                            activeStates = normalizedStates
+                            updates.states = normalizedStates
+                            base.stores.state.set(base, node, msg, 'states', normalizedStates)
+                            statesChanged = true
+                        }
+
+                        if (typeof updates.timelineTimeFormat !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'timelineTimeFormat', updates.timelineTimeFormat)
+                        } else if (typeof updates.timeFormat !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'timelineTimeFormat', updates.timeFormat)
+                        }
+
+                        if (typeof updates.detailsTimeFormat !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'detailsTimeFormat', updates.detailsTimeFormat)
+                        }
+
+                        if (typeof updates.minTimeLabelGap !== 'undefined') {
+                            const gap = Number(updates.minTimeLabelGap)
+                            if (Number.isFinite(gap) && gap >= 0) {
+                                base.stores.state.set(base, node, msg, 'minTimeLabelGap', gap)
+                            }
+                        }
+
+                        if (typeof updates.showTimeMarkers !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'showTimeMarkers', !!updates.showTimeMarkers)
+                        }
+
+                        if (typeof updates.showOnlyStartEndTimes !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'showOnlyStartEndTimes', !!updates.showOnlyStartEndTimes)
+                        }
+
+                        if (typeof updates.timeZone !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'timeZone', updates.timeZone)
+                        }
+
+                        if (typeof updates.customTimeZone !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'customTimeZone', updates.customTimeZone)
+                        }
+
+                        if (typeof updates.outputOnClick !== 'undefined') {
+                            base.stores.state.set(base, node, msg, 'outputOnClick', !!updates.outputOnClick)
+                        }
+
+                        if (typeof updates.liveUpdate !== 'undefined') {
+                            liveUpdate = !!updates.liveUpdate
+                            base.stores.state.set(base, node, msg, 'liveUpdate', liveUpdate)
+                            timerNeedsRestart = true
+                        } else if (typeof updates.updateEndTime !== 'undefined') {
+                            liveUpdate = !!updates.updateEndTime
+                            base.stores.state.set(base, node, msg, 'liveUpdate', liveUpdate)
+                            timerNeedsRestart = true
+                        }
+
+                        if (typeof updates.liveUpdateInterval !== 'undefined') {
+                            const interval = Number(updates.liveUpdateInterval)
+                            if (Number.isFinite(interval) && interval >= 1) {
+                                liveUpdateInterval = interval
+                                base.stores.state.set(base, node, msg, 'liveUpdateInterval', interval)
+                                timerNeedsRestart = true
+                            }
+                        }
+
+                        if (typeof updates.rangeLimit !== 'undefined') {
+                            const limit = Number(updates.rangeLimit)
+                            if (Number.isFinite(limit) && limit > 0) {
+                                activeRangeLimit = limit
+                                base.stores.state.set(base, node, msg, 'rangeLimit', limit)
+                                rangeChanged = true
+                            }
+                        }
+
+                        if (typeof updates.rangeLimitUnit !== 'undefined') {
+                            const parsedUnit = parseRangeLimitUnit(updates.rangeLimitUnit)
+                            if (parsedUnit) {
+                                activeRangeLimitUnit = parsedUnit
+                                base.stores.state.set(base, node, msg, 'rangeLimitUnit', String(parsedUnit))
+                                rangeChanged = true
+                            }
+                        }
+
+                        if (timerNeedsRestart) {
+                            startLiveUpdateTimer()
+                        }
+                        if (rangeChanged) {
+                            maxRetentionMs = Math.max(maxRetentionMs, getWindowMs(activeRangeLimit, activeRangeLimitUnit))
+                        }
+                    }
+
+                    const payload = msg.payload
+                    if (payload === null || typeof payload === 'undefined') {
+                        if (updates && typeof updates === 'object') {
+                            if (rangeChanged) {
+                                const activeWindowMs = getWindowMs(activeRangeLimit, activeRangeLimitUnit)
+                                const displayed = filterSegmentsByWindowMs(segments, activeWindowMs)
+                                msg.payload = {
+                                    stateData: formatSegmentsForOutput(displayed)
+                                }
+                                base.stores.data.save(base, node, msg)
+                            }
+                            if (statesChanged) {
+                                updateNodeStatus()
+                            }
+                            return
+                        }
+                        msg._timelineInvalid = true
+                        node.error('No payload provided in message', msg)
+                        return
+                    }
+
+                    let processedInput = false
+
+                    if (Array.isArray(payload)) {
+                        if (payload.length === 0) {
+                            segments = []
+                            currentState = null
+                            lastTimestamp = null
+                            processedInput = true
+                        } else {
+                            const result = processArrayInput(payload)
+                            if (result === null) {
+                                msg._timelineInvalid = true
+                                return
+                            }
+                            segments = result
+                            processedInput = true
+                        }
+                    } else if (
+                        typeof payload === 'object' &&
+                        payload !== null &&
+                        payload.state !== undefined &&
+                        payload.state !== null &&
+                        String(payload.state).trim() !== ''
+                    ) {
+                        const time = payload.time !== undefined ? payload.time : Date.now()
+                        if (!processSingleInput({ time, state: payload.state })) {
+                            msg._timelineInvalid = true
+                            return
+                        }
+                        processedInput = true
+                    } else if (
+                        (
+                            typeof payload === 'string' ||
+                            typeof payload === 'number' ||
+                            typeof payload === 'boolean'
+                        ) &&
+                        String(payload).trim() !== ''
+                    ) {
+                        if (activeStates.length > 0) {
+                            const matchedState = findStateConfig(activeStates, payload)
+                            if (!matchedState) {
+                                const allowedLabels = activeStates.map(s => s.value).join(', ')
+                                msg._timelineInvalid = true
+                                node.error(`Invalid state '${payload}' provided. Allowed values are: ${allowedLabels}. Input ignored.`, msg)
+                                return
+                            }
+                            const expectedType = matchedState.valueType
+                            let typeOk = true
+                            switch (expectedType) {
+                            case 'str':
+                                typeOk = typeof payload === 'string'
+                                break
+                            case 'num':
+                                typeOk = typeof payload === 'number'
+                                break
+                            case 'bool':
+                                typeOk = typeof payload === 'boolean'
+                                break
+                            default:
+                                typeOk = true
+                            }
+                            if (!typeOk) {
+                                msg._timelineInvalid = true
+                                node.error(`State value '${payload}' is not of expected type '${expectedType}'. Input ignored.`, msg)
+                                return
+                            }
+                        }
+
+                        if (!processSingleInput({ time: Date.now(), state: payload })) {
+                            msg._timelineInvalid = true
+                            return
+                        }
+                        processedInput = true
+                    } else {
+                        msg._timelineInvalid = true
+                        node.error('Invalid payload format. Expected object with time/state, an array of such objects, or a non-empty string/number/boolean.', msg)
+                        return
+                    }
+
+                    if (processedInput) {
+                        segments = filterSegmentsByWindowMs(segments, maxRetentionMs)
+
+                        if (segments.length > 0) {
+                            const lastSegment = segments[segments.length - 1]
+                            currentState = {
+                                time: lastSegment.end !== undefined ? lastSegment.end : lastSegment.start,
+                                state: lastSegment.state
+                            }
+                        } else {
+                            currentState = null
+                            lastTimestamp = null
+                        }
+
+                        const activeWindowMs = getWindowMs(activeRangeLimit, activeRangeLimitUnit)
+                        const displayed = filterSegmentsByWindowMs(segments, activeWindowMs)
+                        msg.payload = {
+                            stateData: formatSegmentsForOutput(displayed)
+                        }
+
+                        updateNodeStatus()
+                        base.stores.data.save(base, node, msg)
+                        schedulePersist(true)
+                        send(msg)
+                    }
+                } catch (err) {
+                    msg._timelineInvalid = true
+                    node.error(`Error processing message: ${err.message}`, msg)
+                    node.status({
+                        shape: 'ring',
+                        fill: 'red',
+                        text: 'error'
+                    })
+                }
             }
         }
 
-        // Register the node with the dashboard
-        if (group && base) {
-            group.register(node, config, evts)
-        } else {
-            node.error('No group configured')
-            node.status({
-                shape: 'ring',
-                fill: 'red',
-                text: 'no group'
-            })
-        }
+        // Register the node with Dashboard 2.0
+        group.register(node, config, evts)
     }
 
     RED.nodes.registerType('ui-state-timeline', StateTimelineNode)

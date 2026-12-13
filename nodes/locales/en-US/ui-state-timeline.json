@@ -9,13 +9,21 @@
           "label": "Label",
           "barHeight": "Bar Height",
           "states": "States",
+          "stateLabel": "Label",
+          "stateValue": "Value",
+          "stateColor": "Color",
           "timelineTimeFormat": "Timeline Time Format",
           "detailsTimeFormat": "Details Time Format",
+          "timeZone": "Time Zone",
+          "customTimeZone": "IANA Time Zone",
           "minTimeLabelGap": "Min Label Gap (%)",
           "rangeLimit": "Time Range Limit",
           "liveUpdate": "Live Update",
+          "liveUpdateInterval": "Update Interval (s)",
           "showTimeMarkers": "Show time markers",
           "showOnlyStartEndTimes": "Show only start and end times",
+          "persistState": "Persist State",
+          "outputOnClick": "Output on Click",
           "paletteLabel": "state timeline",
           "default": "State Timeline"
       },
@@ -24,15 +32,25 @@
           "minutes": "Minutes",
           "hours": "Hours",
           "days": "Days",
-          "weeks": "Weeks"
+          "weeks": "Weeks",
+          "browserTime": "Browser Local Time",
+          "serverTime": "Server Local Time",
+          "utcTime": "UTC",
+          "customTimeZone": "Custom IANA Time Zone"
       },
       "tip": {
-          "liveUpdate": "Update last segment end time every 5 seconds",
-          "showOnlyStartEndTimes": "Only show time at start and end of timeline bar"
+          "liveUpdate": "Periodically extend last segment end time",
+          "showOnlyStartEndTimes": "Only show time at start and end of timeline bar",
+          "persistState": "Save timeline history across Node-RED restarts",
+          "outputOnClick": "Send segment details JSON when a segment is clicked"
       },
       "help": {
-        "timelineTimeFormat": "Format string for timeline axis and marker labels (e.g., <code>hh:mm a</code>).",
-        "detailsTimeFormat": "Format string for date and time in the details card (e.g., <code>YYYY-MM-DD hh:mm a</code>)."      
-    }
+        "timelineTimeFormat": "Format string for timeline axis and marker labels (e.g., <code>hh:mm:ss a</code>).",
+        "detailsTimeFormat": "Format string for date and time in the details card (e.g., <code>YYYY-MM-DD hh:mm:ss a</code>)."
+      },
+      "error": {
+          "uniqueValues": "State values must be unique.",
+          "minStates": "At least two states must be configured."
+      }
   }
 }

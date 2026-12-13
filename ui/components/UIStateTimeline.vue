@@ -2,7 +2,7 @@
     <v-container>
         <div ref="timelineContainer" class="history-timeline">
             <div class="ui-state-timeline">
-                <label v-if="props.label" ref="title" class="nrdb-ui-state-timeline-title">{{ props.label }}</label>
+                <label v-if="label" ref="title" class="nrdb-ui-state-timeline-title">{{ label }}</label>
                 <v-spacer />
                 <div class="legend">
                     <span v-for="stateValue in uniqueStates" :key="stateValue" class="legend-item">
@@ -33,11 +33,12 @@
                     transition="scale-transition"
                     offset="10"
                 >
-                    <template #activator="{ props }">
+                    <template #activator="{ props: menuProps }">
                         <div
-                            v-bind="props"
+                            v-bind="menuProps"
                             class="timeline-segment"
                             :style="{ width: getWidth(segment) + '%', backgroundColor: getColor(segment.state) }"
+                            @click="onSegmentClick(segment, index)"
                         />
                     </template>
                     <v-card class="pa-0 details-card" width="fit-content" style="display: inline-block; background: rgb(var(--v-theme-surface)) !important;">
@@ -93,6 +94,8 @@
 <script>
 import { mapState } from 'vuex'
 
+import { formatDuration, formatTime } from '../utils/time.js'
+
 export default {
     name: 'DBStateTimeline',
     inject: ['$socket', '$dataTracker'],
@@ -111,11 +114,17 @@ export default {
         stateData () {
             return this.messages[this.id]?.payload?.stateData || []
         },
-        title () {
-            return this.getProperty('title') || 'State Timeline'
+        label () {
+            const lbl = this.getProperty('label')
+            if (lbl !== undefined && lbl !== null) {
+                return lbl
+            }
+            const ttl = this.getProperty('title')
+            return ttl !== undefined && ttl !== null ? ttl : ''
         },
         barHeight () {
-            return this.getProperty('barHeight') || 30
+            const val = Number(this.getProperty('barHeight'))
+            return val > 0 ? val : 30
         },
         // Timeline time format (for axis/markers)
         timelineTimeFormat () {
@@ -128,7 +137,8 @@ export default {
             return this.getProperty('detailsTimeFormat') || 'M/DD/YY h:mm A'
         },
         minTimeLabelGap () {
-            return this.getProperty('minTimeLabelGap') || 6
+            const val = this.getProperty('minTimeLabelGap')
+            return val !== undefined && val !== null && val !== '' ? Number(val) : 6
         },
         showTimeMarkers () {
             return this.getProperty('showTimeMarkers') !== undefined
@@ -138,9 +148,22 @@ export default {
         showOnlyStartEndTimes () {
             return this.showTimeMarkers && !!this.getProperty('showOnlyStartEndTimes')
         },
+        effectiveTimeZone () {
+            const tz = this.getProperty('timeZone') || 'browser'
+            if (tz === 'server') {
+                return this.props.serverTimeZone || 'UTC'
+            }
+            if (tz === 'custom') {
+                return this.getProperty('customTimeZone') || 'browser'
+            }
+            return tz
+        },
+        outputOnClick () {
+            return !!this.getProperty('outputOnClick')
+        },
         stateDefinitions () {
             const statesArray = this.getProperty('states')
-            if (Array.isArray(statesArray) && statesArray.length >= 2) {
+            if (Array.isArray(statesArray) && statesArray.length >= 1) {
                 return statesArray
             } else {
                 console.warn(`State definitions (props.states) for ${this.id} are missing or invalid. Using defaults.`)
@@ -229,30 +252,68 @@ export default {
     },
     created () {
         this.$dataTracker(this.id, this.onInput, null, this.onDynamicProperty, null)
-        this.$socket.emit('widget-load', this.id)
     },
     methods: {
         onInput (msg) {
-            const updates = msg.ui_update
-            if (updates) {
-                this.updateDynamicProperty('label', updates.label)
-                this.updateDynamicProperty('options', updates.options)
-                this.updateDynamicProperty('showTimeMarkers', updates.showTimeMarkers)
-                this.updateDynamicProperty('showOnlyStartEndTimes', updates.showOnlyStartEndTimes)
-                this.updateDynamicProperty('timelineTimeFormat', updates.timelineTimeFormat)
-                this.updateDynamicProperty('detailsTimeFormat', updates.detailsTimeFormat)
+            if (msg && !msg._timelineInvalid && msg.payload && Array.isArray(msg.payload.stateData)) {
+                this.$store.commit('data/bind', {
+                    widgetId: this.id,
+                    msg
+                })
             }
         },
         onDynamicProperty (msg) {
-            const updates = msg.ui_update
-            if (updates) {
-                this.updateDynamicProperty('label', updates.label)
-                this.updateDynamicProperty('options', updates.options)
-                this.updateDynamicProperty('showTimeMarkers', updates.showTimeMarkers)
-                this.updateDynamicProperty('showOnlyStartEndTimes', updates.showOnlyStartEndTimes)
-                this.updateDynamicProperty('timelineTimeFormat', updates.timelineTimeFormat)
-                this.updateDynamicProperty('detailsTimeFormat', updates.detailsTimeFormat)
+            const updates = msg?.ui_update
+            if (!updates) {
+                return
             }
+            const labelUpdate = updates.label !== undefined ? updates.label : updates.title
+            this.updateDynamicProperty('label', labelUpdate)
+            this.updateDynamicProperty('barHeight', updates.barHeight)
+            this.updateDynamicProperty('states', updates.states)
+            const timelineFmt = updates.timelineTimeFormat !== undefined ? updates.timelineTimeFormat : updates.timeFormat
+            this.updateDynamicProperty('timelineTimeFormat', timelineFmt)
+            this.updateDynamicProperty('detailsTimeFormat', updates.detailsTimeFormat)
+            this.updateDynamicProperty('minTimeLabelGap', updates.minTimeLabelGap)
+            this.updateDynamicProperty('showTimeMarkers', updates.showTimeMarkers)
+            this.updateDynamicProperty('showOnlyStartEndTimes', updates.showOnlyStartEndTimes)
+            this.updateDynamicProperty('timeZone', updates.timeZone)
+            this.updateDynamicProperty('customTimeZone', updates.customTimeZone)
+            this.updateDynamicProperty('outputOnClick', updates.outputOnClick)
+        },
+        findStateDefinition (stateValue) {
+            return this.stateDefinitions.find(def => {
+                if (typeof stateValue === 'object' && stateValue !== null && typeof def.value === 'object' && def.value !== null) {
+                    return JSON.stringify(def.value) === JSON.stringify(stateValue)
+                }
+                return def.value === stateValue
+            })
+        },
+        onSegmentClick (segment, index) {
+            if (!this.outputOnClick) {
+                return
+            }
+            const startMs = new Date(segment.start).getTime()
+            const endMs = new Date(segment.end).getTime()
+            const duration = Math.max(0, endMs - startMs)
+            const payload = {
+                state: segment.state,
+                label: this.getStateLabel(segment.state),
+                color: this.getColor(segment.state),
+                start: new Date(startMs).toISOString(),
+                end: new Date(endMs).toISOString(),
+                startMs,
+                endMs,
+                startFormatted: this.formatTime(startMs, this.detailsTimeFormat),
+                endFormatted: this.formatTime(endMs, this.detailsTimeFormat),
+                duration,
+                durationFormatted: this.getFormattedDuration(segment),
+                index
+            }
+            this.$socket.emit('widget-action', this.id, {
+                event: 'click',
+                payload
+            })
         },
         getWidth (segment) {
             const start = new Date(segment.start).getTime()
@@ -264,75 +325,24 @@ export default {
             return (duration / this.totalDurationMs) * 100
         },
         getColor (stateValue) {
-            const definition = this.stateDefinitions.find(def => def.value === stateValue)
+            const definition = this.findStateDefinition(stateValue)
             return definition ? definition.color : 'grey'
         },
         getStateLabel (stateValue) {
-            const definition = this.stateDefinitions.find(def => def.value === stateValue)
+            const definition = this.findStateDefinition(stateValue)
             return definition ? definition.label : stateValue
         },
         /**
-         * Format a Date/time value using the provided format string.
+         * Format a Date/time value using the provided format string and configured time zone.
          * @param {Date|string|number} input - The date/time to format.
          * @param {string} formatOverride - The format string to use.
          * @returns {string}
          */
         formatTime (input, formatOverride) {
-            let time
-            if (input instanceof Date) {
-                time = input
-            } else if (typeof input === 'string' || typeof input === 'number') {
-                time = new Date(input)
-            } else {
-                console.warn('Unsupported input type for formatTime:', input)
-                return 'Invalid Time'
-            }
-            if (!(time instanceof Date) || isNaN(time)) {
-                console.warn('Invalid date passed to formatTime:', input)
-                return 'Invalid Time'
-            }
-            const format = formatOverride || this.timelineTimeFormat || 'HH:mm'
-            const hours24 = time.getHours()
-            const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12
-            const minutes = time.getMinutes()
-            const ampm = hours24 < 12 ? 'am' : 'pm'
-            const AMPM = ampm.toUpperCase()
-            const year = time.getFullYear()
-            const yearShort = String(year).slice(-2)
-            const month = time.getMonth() + 1
-            const day = time.getDate()
-            const formatted = format
-                .replace(/YYYY/g, String(year))
-                .replace(/YY/g, yearShort)
-                .replace(/MM/g, String(month).padStart(2, '0'))
-                .replace(/M/g, String(month))
-                .replace(/DD/g, String(day).padStart(2, '0'))
-                .replace(/D/g, String(day))
-                .replace(/hh/g, String(hours12).padStart(2, '0'))
-                .replace(/h/g, String(hours12))
-                .replace(/HH/g, String(hours24).padStart(2, '0'))
-                .replace(/H/g, String(hours24))
-                .replace(/mm/g, String(minutes).padStart(2, '0'))
-                .replace(/m/g, String(minutes))
-                .replace(/a/g, ampm)
-                .replace(/A/g, AMPM)
-            return formatted
+            return formatTime(input, formatOverride || this.timelineTimeFormat || 'HH:mm', this.effectiveTimeZone)
         },
         getFormattedDuration (segment) {
-            const start = new Date(segment.start)
-            const end = new Date(segment.end)
-            const totalMinutes = Math.round((end - start) / 1000 / 60)
-            if (totalMinutes > 59) {
-                const hours = Math.floor(totalMinutes / 60)
-                const minutes = totalMinutes % 60
-                let result = `${hours} hour${hours > 1 ? 's' : ''}`
-                if (minutes > 0) {
-                    result += ` ${minutes} minute${minutes > 1 ? 's' : ''}`
-                }
-                return result
-            } else {
-                return `${totalMinutes} minute${totalMinutes !== 1 ? 's' : ''}`
-            }
+            return formatDuration(segment.start, segment.end)
         }
     }
 }

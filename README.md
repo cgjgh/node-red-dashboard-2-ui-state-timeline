@@ -50,13 +50,16 @@ npm install @cgjgh/node-red-dashboard-2-ui-state-timeline
   - **Value:** The value to match in incoming messages.
   - **Type:** Data type (`str`, `num`, `bool`, `json`).
   - **Color:** Color for the timeline segment.
-- **Time Format:** Format for time labels (e.g., `h:mm A`, `HH:mm`).
+- **Timeline & Details Time Formats:** Format timestamps with tokens including seconds and milliseconds (`YYYY`, `YY`, `MM`, `M`, `DD`, `D`, `HH`, `H`, `hh`, `h`, `mm`, `m`, `ss`, `s`, `SSS`, `a`, `A`, and `[literal]`).
+- **Time Zone:** Choose `Browser Local Time` (default), `Server Local Time`, `UTC`, or a `Custom IANA Time Zone` (e.g., `America/New_York`).
 - **Min Label Gap (%):** Minimum percentage gap between time labels.
 - **Time Range Limit:** How much history to display (e.g., 24).
 - **Time Range Unit:** Unit for the range (seconds, minutes, hours, days, weeks).
-- **Live Update:** If enabled, the current segment's end time updates every 5 seconds.
+- **Live Update & Update Interval (s):** If enabled, the current segment's end time updates periodically (configurable in seconds, default 5s).
 - **Show Time Markers:** Show time labels at segment boundaries.
 - **Show Only Start/End Times:** Only show time at the start and end of the timeline.
+- **Persist State:** Save timeline history across Node-RED restarts (enabled by default).
+- **Output on Click:** Emit segment details JSON when a user clicks a timeline segment.
 
 ### Example UI
 
@@ -132,6 +135,20 @@ If the payload is a direct value (not an object or array), it must match both th
 - The node will build the timeline from the provided state changes.
 - Timestamps must be in milliseconds since the Unix epoch (January 1, 1970, 00:00:00 UTC).
 
+### Dynamic Properties (`msg.ui_update`)
+
+Send `msg.ui_update` (with or without `msg.payload`) to update widget properties at runtime, such as `label`/`title`, `barHeight`, `states`, `timelineTimeFormat`, `detailsTimeFormat`, `timeZone`, `customTimeZone`, `minTimeLabelGap`, `rangeLimit`, `rangeLimitUnit` (seconds or `"seconds"`/`"minutes"`/`"hours"`/`"days"`/`"weeks"`), `liveUpdate`, `liveUpdateInterval`, `showTimeMarkers`, `showOnlyStartEndTimes`, and `outputOnClick`.
+
+```json
+{
+  "ui_update": {
+    "title": "Pump History",
+    "rangeLimit": 7,
+    "rangeLimitUnit": "days"
+  }
+}
+```
+
 ### Output
 
 - The node outputs the current timeline as:
@@ -141,6 +158,26 @@ If the payload is a direct value (not an object or array), it must match both th
       "stateData": [
         { "start": "2024-03-09T10:00:00.000Z", "end": "2024-03-09T11:00:00.000Z", "state": "on" }
       ]
+    }
+  }
+  ```
+- When **Output on Click** is enabled and a segment is clicked in the dashboard, the node emits:
+  ```json
+  {
+    "event": "click",
+    "payload": {
+      "state": "on",
+      "label": "On",
+      "color": "#009933",
+      "start": "2024-03-09T10:00:00.000Z",
+      "end": "2024-03-09T11:00:00.000Z",
+      "startMs": 1710000000000,
+      "endMs": 1710003600000,
+      "startFormatted": "3/9/24 10:00:00 AM",
+      "endFormatted": "3/9/24 11:00:00 AM",
+      "duration": 3600000,
+      "durationFormatted": "1 hour",
+      "index": 0
     }
   }
   ```

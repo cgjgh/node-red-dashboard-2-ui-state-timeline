@@ -34,14 +34,19 @@
 
     <dt>Timeline Time Format <span class="property-type">string</span></dt>
     <dd>
-        Format string for displaying time labels on the timeline axis and markers (e.g., <code>hh:mm a</code>). Supports the following tokens:<br>
+        Format string for displaying time labels on the timeline axis and markers (e.g., <code>hh:mm:ss a</code>). Supports the following tokens:<br>
         <code>YYYY</code> (4-digit year), <code>YY</code> (2-digit year), <code>MM</code> (2-digit month), <code>M</code> (month), <code>DD</code> (2-digit day), <code>D</code> (day),<br>
-        <code>hh</code> (2-digit 12-hour), <code>h</code> (12-hour), <code>HH</code> (2-digit 24-hour), <code>H</code> (24-hour), <code>mm</code> (2-digit minutes), <code>m</code> (minutes), <code>a</code> (am/pm), <code>A</code> (AM/PM).
+        <code>hh</code> (2-digit 12-hour), <code>h</code> (12-hour), <code>HH</code> (2-digit 24-hour), <code>H</code> (24-hour), <code>mm</code> (2-digit minutes), <code>m</code> (minutes), <code>ss</code> (2-digit seconds), <code>s</code> (seconds), <code>SSS</code> (milliseconds), <code>a</code> (am/pm), <code>A</code> (AM/PM), and <code>[literal]</code>.
     </dd>
 
     <dt>Details Time Format <span class="property-type">string</span></dt>
     <dd>
-        Format string for displaying date and time in the details card (popover) for each segment (e.g., <code>YYYY-MM-DD hh:mm a</code>). Supports the same tokens as above.
+        Format string for displaying date and time in the details card (popover) for each segment (e.g., <code>YYYY-MM-DD hh:mm:ss a</code>). Supports the same tokens as above.
+    </dd>
+
+    <dt>Time Zone <span class="property-type">string</span></dt>
+    <dd>
+        Controls how timestamps are formatted on the dashboard: <code>Browser Local Time</code> (default), <code>Server Local Time</code>, <code>UTC</code>, or a <code>Custom IANA Time Zone</code> (e.g., <code>America/New_York</code>).
     </dd>
 
     <dt>Min Label Gap (%) <span class="property-type">number</span></dt>
@@ -61,7 +66,12 @@
 
     <dt>Live Update <span class="property-type">boolean</span></dt>
     <dd>
-        If enabled, the end time of the last segment is updated every 5 seconds to reflect the current time, as long as the state remains unchanged.
+        If enabled, the end time of the last segment is updated periodically at the configured interval to reflect the current time, as long as the state remains unchanged.
+    </dd>
+
+    <dt>Update Interval (s) <span class="property-type">number</span></dt>
+    <dd>
+        Interval in seconds between Live Update ticks (minimum 1 second, default 5 seconds).
     </dd>
 
     <dt>Show Time Markers <span class="property-type">boolean</span></dt>
@@ -72,6 +82,16 @@
     <dt>Show Only Start/End Times <span class="property-type">boolean</span></dt>
     <dd>
         If enabled, only the start and end times are shown on the timeline bar.
+    </dd>
+
+    <dt>Persist State <span class="property-type">boolean</span></dt>
+    <dd>
+        If enabled (default), timeline segments are saved to the Node-RED user directory and restored across Node-RED restarts.
+    </dd>
+
+    <dt>Output on Click <span class="property-type">boolean</span></dt>
+    <dd>
+        If enabled, clicking a timeline segment outputs a message containing the clicked segment's JSON details.
     </dd>
 </dl>
 
@@ -136,14 +156,17 @@
 
 <h3>Dynamic Properties (Inputs)</h3>
 <p>
-    Any of the following can be appended to a <code>msg.ui_update</code> object to override or set properties on this node at runtime.
+    Any of the following can be appended to a <code>msg.ui_update</code> object to override or set properties on this node at runtime (with or without a <code>msg.payload</code>):
 </p>
 <dl class="message-properties">
-    <dt class="optional">title <span class="property-type">string</span></dt>
+    <dt class="optional">label / title <span class="property-type">string</span></dt>
     <dd>Override the configured label/title.</dd>
 
     <dt class="optional">barHeight <span class="property-type">number</span></dt>
     <dd>Override the configured bar height.</dd>
+
+    <dt class="optional">states <span class="property-type">array</span></dt>
+    <dd>Override the configured state definitions.</dd>
 
     <dt class="optional">timelineTimeFormat <span class="property-type">string</span></dt>
     <dd>Override the configured time format for timeline axis and markers.</dd>
@@ -151,19 +174,40 @@
     <dt class="optional">detailsTimeFormat <span class="property-type">string</span></dt>
     <dd>Override the configured time format for the details card (popover).</dd>
 
+    <dt class="optional">timeZone <span class="property-type">string</span></dt>
+    <dd>Override the display time zone (<code>"browser"</code>, <code>"server"</code>, <code>"UTC"</code>, <code>"custom"</code>, or an IANA zone such as <code>"America/New_York"</code>).</dd>
+
+    <dt class="optional">customTimeZone <span class="property-type">string</span></dt>
+    <dd>Override the custom IANA time zone used when <code>timeZone</code> is <code>"custom"</code>.</dd>
+
     <dt class="optional">minTimeLabelGap <span class="property-type">number</span></dt>
     <dd>Override the minimum label gap percentage.</dd>
+
+    <dt class="optional">rangeLimit <span class="property-type">number</span></dt>
+    <dd>Override the displayed time range limit (e.g., <code>1</code>, <code>24</code>).</dd>
+
+    <dt class="optional">rangeLimitUnit <span class="property-type">string|number</span></dt>
+    <dd>Override the time range unit as seconds (<code>1</code>, <code>60</code>, <code>3600</code>, <code>86400</code>, <code>604800</code>) or unit name (<code>"seconds"</code>, <code>"minutes"</code>, <code>"hours"</code>, <code>"days"</code>, <code>"weeks"</code>).</dd>
+
+    <dt class="optional">liveUpdate <span class="property-type">boolean</span></dt>
+    <dd>Enable or disable periodic live updates.</dd>
+
+    <dt class="optional">liveUpdateInterval <span class="property-type">number</span></dt>
+    <dd>Override the live update interval in seconds (minimum <code>1</code>).</dd>
 
     <dt class="optional">showTimeMarkers <span class="property-type">boolean</span></dt>
     <dd>Override the time marker display setting.</dd>
 
     <dt class="optional">showOnlyStartEndTimes <span class="property-type">boolean</span></dt>
     <dd>Override the setting to show only start/end times.</dd>
+
+    <dt class="optional">outputOnClick <span class="property-type">boolean</span></dt>
+    <dd>Enable or disable emitting segment details when a segment is clicked.</dd>
 </dl>
 
 <h3>Output</h3>
 <p>
-    The node outputs the current timeline state as:
+    When timeline data is updated, the node outputs the current timeline state as:
 </p>
 <pre>
 msg.payload = {
@@ -174,8 +218,27 @@ msg.payload = {
 }
 </pre>
 <p>
-    Each segment includes the start and end time (ISO string) and the state value.
+    When <b>Output on Click</b> is enabled and a segment is clicked in the dashboard, the node emits:
 </p>
+<pre>
+msg = {
+    event: "click",
+    payload: {
+        state: "on",
+        label: "On",
+        color: "#009933",
+        start: "2024-05-29T10:00:00.000Z",
+        end: "2024-05-29T11:00:00.000Z",
+        startMs: 1716976800000,
+        endMs: 1716980400000,
+        startFormatted: "5/29/24 10:00:00 AM",
+        endFormatted: "5/29/24 11:00:00 AM",
+        duration: 3600000,
+        durationFormatted: "1 hour",
+        index: 0
+    }
+}
+</pre>
 
 <h3>Notes</h3>
 <ul>

@@ -13,7 +13,7 @@
 
          // convert to i18 text
          function c_ (x) {
-            return RED._('@cgjh/node-red-dashboard-2-ui-state-timeline/ui-state-timeline:ui-state-timeline.' + x)
+            return RED._('@cgjgh/node-red-dashboard-2-ui-state-timeline/ui-state-timeline:ui-state-timeline.' + x)
         }
   
         RED.nodes.registerType('ui-state-timeline', {
@@ -43,18 +43,23 @@
                 // Timeline and details time formats
                 timelineTimeFormat: { value: 'h:mm A' },
                 detailsTimeFormat: { value: 'M/DD/YY h:mm A' },
+                timeZone: { value: 'browser' },
+                customTimeZone: { value: '' },
                 minTimeLabelGap: { value: 6, validate: RED.validators.number() },
                 liveUpdate: { value: true },
+                liveUpdateInterval: { value: 5, validate: RED.validators.number() },
                 rangeLimit: { value: 24, validate: RED.validators.number() },
                 rangeLimitUnit: { value: '3600' }, // Default: hours (3600 seconds)
                 showTimeMarkers: { value: true },
-                showOnlyStartEndTimes: { value: true }
+                showOnlyStartEndTimes: { value: true },
+                persistState: { value: true },
+                outputOnClick: { value: false }
             },
             inputs: 1,
             outputs: 1,
             icon: 'font-awesome/fa-history',
             paletteLabel: 'state timeline',
-            label: function () { return this.name || this.title || 'state timeline' },
+            label: function () { return this.name || this.label || 'state timeline' },
             labelStyle: function () { return this.name ? 'node_label_italic' : '' },
             oneditprepare: function () {
                 const node = this; // Keep reference to the node instance
@@ -96,7 +101,7 @@
                         const valueField = $('<input/>', { class: 'node-input-state-value', type: 'text' }).css({ width: '40%', 'margin-left': '5px', 'margin-right': '5px' }).appendTo(row)
                         valueField.typedInput({ types: ['str', 'num', 'bool', 'json'] }) // Common types
                         valueField.typedInput('type', state.valueType || 'str')
-                        valueField.typedInput('value', state.value || 'state_' + i) // Default value if needed
+                        valueField.typedInput('value', state.value !== undefined ? state.value : 'state_' + i) // Default value if needed
                         valueField.on('change', function (type, value) {
                             validate() // Re-validate on value change
                         })
@@ -141,34 +146,59 @@
                     const uniqueValues = new Set(currentStates.map(function (o) { return o.value }))
   
                     if (currentStates.length !== uniqueValues.size) {
-                        $('#configError').text(RED._('ui-state-timeline.error.uniqueValues'))
+                        $('#configError').text(c_('error.uniqueValues'))
                         $('#configError').show()
                     } else if (currentStates.length < 2) {
-                        $('#configError').text(RED._('ui-state-timeline.error.minStates'))
+                        $('#configError').text(c_('error.minStates'))
                         $('#configError').show()
                     } else {
                         $('#configError').hide() // Options are valid
                     }
                 }
-  
-                // Set the liveUpdate checkbox based on node property
-                $('#node-input-liveUpdate').prop('checked', !!this.liveUpdate);
-                
+
+                // Set the liveUpdate checkbox and interval based on node property
+                $('#node-input-liveUpdate').prop('checked', !!this.liveUpdate)
+                $('#node-input-liveUpdateInterval').val(this.liveUpdateInterval || 5)
+
+                function updateLiveUpdateIntervalState () {
+                    $('#node-input-liveUpdateInterval').prop('disabled', !$('#node-input-liveUpdate').is(':checked'))
+                }
+                $('#node-input-liveUpdate').on('change', updateLiveUpdateIntervalState)
+                updateLiveUpdateIntervalState()
+
                 // Set the timelineTimeFormat and detailsTimeFormat input values
                 $('#node-input-timelineTimeFormat').val(
                     this.timelineTimeFormat || 'h:mm A'
-                );
+                )
                 $('#node-input-detailsTimeFormat').val(
                     this.detailsTimeFormat || 'M/DD/YY h:mm A'
-                );
-                
+                )
+
+                // Set time zone options
+                $('#node-input-timeZone').val(this.timeZone || 'browser')
+                $('#node-input-customTimeZone').val(this.customTimeZone || '')
+
+                function updateCustomTimeZoneVisibility () {
+                    if ($('#node-input-timeZone').val() === 'custom') {
+                        $('#custom-timezone-row').show()
+                    } else {
+                        $('#custom-timezone-row').hide()
+                    }
+                }
+                $('#node-input-timeZone').on('change', updateCustomTimeZoneVisibility)
+                updateCustomTimeZoneVisibility()
+
                 // Set initial values for range limit
-                $('#node-input-rangeLimit').val(this.rangeLimit || 24);
-                $('#node-input-rangeLimitUnit').val(this.rangeLimitUnit || '3600');
+                $('#node-input-rangeLimit').val(this.rangeLimit || 24)
+                $('#node-input-rangeLimitUnit').val(this.rangeLimitUnit || '3600')
 
                 // Set initial values for time marker options
-                $('#node-input-showTimeMarkers').prop('checked', !!this.showTimeMarkers);
-                $('#node-input-showOnlyStartEndTimes').prop('checked', !!this.showOnlyStartEndTimes);
+                $('#node-input-showTimeMarkers').prop('checked', this.showTimeMarkers !== false)
+                $('#node-input-showOnlyStartEndTimes').prop('checked', !!this.showOnlyStartEndTimes)
+
+                // Set persistence and click output options
+                $('#node-input-persistState').prop('checked', this.persistState !== false)
+                $('#node-input-outputOnClick').prop('checked', !!this.outputOnClick)
 
                 // Enable/disable dependent option
                 function updateShowOnlyStartEndTimesState() {
@@ -209,18 +239,24 @@
                     // Push the state object (without icon) to the node's states array
                     node.states.push({ label, value, valueType, color })
                 })
-                // Save the liveUpdate checkbox value
-                node.liveUpdate = $('#node-input-liveUpdate').is(':checked');
-                // Save the timelineTimeFormat and detailsTimeFormat values
-                node.timelineTimeFormat = $('#node-input-timelineTimeFormat').val() || 'h:mm A';
-                node.detailsTimeFormat = $('#node-input-detailsTimeFormat').val() || 'M/DD/YY h:mm A';
-                
+                // Save the liveUpdate checkbox and interval values
+                node.liveUpdate = $('#node-input-liveUpdate').is(':checked')
+                node.liveUpdateInterval = Math.max(1, parseInt($('#node-input-liveUpdateInterval').val(), 10) || 5)
+                // Save the timelineTimeFormat, detailsTimeFormat, and timeZone values
+                node.timelineTimeFormat = $('#node-input-timelineTimeFormat').val() || 'h:mm A'
+                node.detailsTimeFormat = $('#node-input-detailsTimeFormat').val() || 'M/DD/YY h:mm A'
+                node.timeZone = $('#node-input-timeZone').val() || 'browser'
+                node.customTimeZone = ($('#node-input-customTimeZone').val() || '').trim()
+
                 // Save the range limit values
-                node.rangeLimit = parseInt($('#node-input-rangeLimit').val(), 10) || 24;
-                node.rangeLimitUnit = $('#node-input-rangeLimitUnit').val() || '3600';
+                node.rangeLimit = parseInt($('#node-input-rangeLimit').val(), 10) || 24
+                node.rangeLimitUnit = $('#node-input-rangeLimitUnit').val() || '3600'
                 // Save time marker options
-                node.showTimeMarkers = $('#node-input-showTimeMarkers').is(':checked');
-                node.showOnlyStartEndTimes = $('#node-input-showOnlyStartEndTimes').is(':checked');
+                node.showTimeMarkers = $('#node-input-showTimeMarkers').is(':checked')
+                node.showOnlyStartEndTimes = $('#node-input-showOnlyStartEndTimes').is(':checked')
+                // Save persistence and click output options
+                node.persistState = $('#node-input-persistState').is(':checked')
+                node.outputOnClick = $('#node-input-outputOnClick').is(':checked')
                 // No extra validation needed here as oneditprepare handles it live,
                 // and the default 'states.validate' handles final check.
             }
@@ -295,7 +331,20 @@
                 <i class="fa fa-question"></i>
             </a>
         </label>
-        <input type="text" id="node-input-detailsTimeFormat" placeholder="e.g., M/DD/YY h:mm A">
+        <input type="text" id="node-input-detailsTimeFormat" placeholder="e.g., M/DD/YY h:mm:ss A">
+    </div>
+    <div class="form-row">
+        <label for="node-input-timeZone"><i class="fa fa-globe"></i> <span data-i18n="ui-state-timeline.label.timeZone">Time Zone</span></label>
+        <select id="node-input-timeZone" style="width: 70%;">
+            <option value="browser" data-i18n="ui-state-timeline.option.browserTime">Browser Local Time</option>
+            <option value="server" data-i18n="ui-state-timeline.option.serverTime">Server Local Time</option>
+            <option value="UTC" data-i18n="ui-state-timeline.option.utcTime">UTC</option>
+            <option value="custom" data-i18n="ui-state-timeline.option.customTimeZone">Custom IANA Time Zone</option>
+        </select>
+    </div>
+    <div class="form-row" id="custom-timezone-row" style="display: none;">
+        <label for="node-input-customTimeZone"><i class="fa fa-map-marker"></i> <span data-i18n="ui-state-timeline.label.customTimeZone">IANA Time Zone</span></label>
+        <input type="text" id="node-input-customTimeZone" placeholder="e.g., America/New_York">
     </div>
     
     <div class="form-row">
@@ -316,7 +365,11 @@
     <div class="form-row">
         <label for="node-input-liveUpdate"><i class="fa fa-refresh"></i> <span data-i18n="ui-state-timeline.label.liveUpdate">Live Update</span></label>
         <input type="checkbox" id="node-input-liveUpdate" style="width:auto;vertical-align:middle;">
-        <span style="font-size: 0.9em; color: #888;" data-i18n="ui-state-timeline.tip.liveUpdate">Update last segment end time every 5 seconds</span>
+        <span style="font-size: 0.9em; color: #888;" data-i18n="ui-state-timeline.tip.liveUpdate">Periodically extend last segment end time</span>
+    </div>
+    <div class="form-row">
+        <label for="node-input-liveUpdateInterval"><i class="fa fa-hourglass-half"></i> <span data-i18n="ui-state-timeline.label.liveUpdateInterval">Update Interval (s)</span></label>
+        <input type="number" id="node-input-liveUpdateInterval" min="1" placeholder="5" style="width: 80px;">
     </div>
     <div class="form-row">
         <label for="node-input-showTimeMarkers"><i class="fa fa-clock-o"></i> <span data-i18n="ui-state-timeline.label.showTimeMarkers">Show time markers</span></label>
@@ -326,5 +379,15 @@
         <label for="node-input-showOnlyStartEndTimes"><i class="fa fa-dot-circle-o"></i> <span data-i18n="ui-state-timeline.label.showOnlyStartEndTimes">Show only start and end times</span></label>
         <input type="checkbox" id="node-input-showOnlyStartEndTimes" style="width:auto;vertical-align:middle;">
         <span style="font-size: 0.9em; color: #888;" data-i18n="ui-state-timeline.tip.showOnlyStartEndTimes">Only show time at start and end of timeline bar</span>
+    </div>
+    <div class="form-row">
+        <label for="node-input-persistState"><i class="fa fa-hdd-o"></i> <span data-i18n="ui-state-timeline.label.persistState">Persist State</span></label>
+        <input type="checkbox" id="node-input-persistState" style="width:auto;vertical-align:middle;">
+        <span style="font-size: 0.9em; color: #888;" data-i18n="ui-state-timeline.tip.persistState">Save timeline history across Node-RED restarts</span>
+    </div>
+    <div class="form-row">
+        <label for="node-input-outputOnClick"><i class="fa fa-mouse-pointer"></i> <span data-i18n="ui-state-timeline.label.outputOnClick">Output on Click</span></label>
+        <input type="checkbox" id="node-input-outputOnClick" style="width:auto;vertical-align:middle;">
+        <span style="font-size: 0.9em; color: #888;" data-i18n="ui-state-timeline.tip.outputOnClick">Send segment details JSON when a segment is clicked</span>
     </div>
   </script>
