@@ -14,11 +14,15 @@ The State Timeline node displays a horizontal timeline bar in your Dashboard, wh
 ## ✨ Features
 
 - **Visual State History:** See a clear, color-coded timeline of state changes.
-- **Customizable States:** Define your own states, labels, and colors.
+- **Customizable States:** Define your own states, labels, and colors (`str`, `num`, `bool`, `json`).
 - **Flexible Time Range:** Limit the displayed history to a configurable window (e.g., last 24 hours).
-- **Live Updates:** Optionally update the end time of the current state segment in real time.
+- **Live Updates:** Periodically extend the end time of the current state segment at a configurable interval (down to 1 second).
+- **Seconds & Sub-Second Precision:** Format timestamps with `ss`, `s`, and `SSS`, and view durations down to seconds and milliseconds.
+- **Time Zone Support:** Format timestamps using Browser Local Time, Server Local Time, UTC, or a custom IANA time zone.
 - **Time Markers:** Show time labels at segment boundaries or only at the start/end.
 - **Detailed Tooltips:** Hover over segments to see start/end times and durations.
+- **On-Click JSON Output:** Optionally emit clicked segment details as JSON for downstream flows or database updates.
+- **Dynamic Runtime Updates:** Override label/title, timeframe, time formats, timezone, and display options via `msg.ui_update`.
 - **Dashboard Integration:** Seamless integration with Node-RED Dashboard 2.0.
 - **Persistent State:** Timeline history is preserved across Node-RED restarts.
 - **Multi-language Support:** UI labels and configuration support multiple languages.
@@ -77,7 +81,7 @@ npm install @cgjgh/node-red-dashboard-2-ui-state-timeline
 
 #### Payload Field Explanations
 
-- `time`: Unix timestamp in milliseconds since the Unix epoch (January 1, 1970, 00:00:00 UTC) (e.g., `1710000000000`)
+- `time`: Unix timestamp in milliseconds since the Unix epoch (January 1, 1970, 00:00:00 UTC) (e.g., `1710000000000`). Optional for single state objects (defaults to the current time if omitted).
 - `state`: Value matching one of your configured states (e.g., `"on"`)
 
 #### Single State Change (Object)
@@ -105,8 +109,7 @@ npm install @cgjgh/node-red-dashboard-2-ui-state-timeline
 
 #### Direct State Value (String/Number/Boolean)
 
-You can now send a direct state value as the payload.  
-The node will use the current time as the timestamp and process the state if it matches one of your configured states and is of the correct type.
+Send a direct state value as the payload. The node uses the current time as the timestamp and processes the state if it matches one of your configured states and is of the correct type.
 
 ```json
 {
@@ -128,6 +131,16 @@ or
 
 - The node will check that the value matches one of your configured states and is of the correct type (as set in the node configuration).
 - If valid, the node will use the current time for the state change.
+
+#### Clear Timeline
+
+Send an empty array to clear all stored and displayed timeline segments:
+
+```json
+{
+  "payload": []
+}
+```
 
 **Note:**  
 If the payload is a direct value (not an object or array), it must match both the value and type of one of your configured states. Otherwise, the message will be ignored and an error will be logged.
@@ -193,8 +206,8 @@ Send `msg.ui_update` (with or without `msg.payload`) to update widget properties
   - Start time
   - End time
   - Duration
+- Clicking a segment emits its JSON details when **Output on Click** is enabled.
 - Time markers are shown according to your configuration.
-- 
 ---
 
 ## 🧑‍💻 Development & Contributions

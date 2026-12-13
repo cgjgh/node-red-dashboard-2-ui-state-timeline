@@ -17,7 +17,7 @@
         "width": 0,
         "height": 0,
         "label": "State History",
-        "barHeight": "",
+        "barHeight": 30,
         "states": [
             {
                 "label": "On",
@@ -38,17 +38,25 @@
                 "color": "#ffa200"
             }
         ],
-        "timeFormat": "h:mm A",
+        "timelineTimeFormat": "h:mm:ss A",
+        "detailsTimeFormat": "M/DD/YY h:mm:ss A",
+        "timeZone": "browser",
+        "customTimeZone": "",
         "minTimeLabelGap": 6,
         "liveUpdate": true,
+        "liveUpdateInterval": 5,
         "rangeLimit": 24,
         "rangeLimitUnit": "3600",
         "showTimeMarkers": true,
         "showOnlyStartEndTimes": false,
+        "persistState": true,
+        "outputOnClick": true,
         "x": 570,
         "y": 240,
         "wires": [
-            []
+            [
+                "c8d2a91b4e701234"
+            ]
         ]
     },
     {
@@ -204,6 +212,73 @@
                 "80d2e762b97bdcfa"
             ]
         ]
+    },
+    {
+        "id": "b1a92c4e7f013579",
+        "type": "inject",
+        "z": "2af30d41037b7c12",
+        "name": "Range: 1 Hour",
+        "props": [
+            {
+                "p": "ui_update",
+                "v": "{\"title\":\"State History (Last 1h)\",\"rangeLimit\":1,\"rangeLimitUnit\":\"hours\"}",
+                "vt": "json"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "x": 270,
+        "y": 440,
+        "wires": [
+            [
+                "80d2e762b97bdcfa"
+            ]
+        ]
+    },
+    {
+        "id": "e4f81a2d9c306428",
+        "type": "inject",
+        "z": "2af30d41037b7c12",
+        "name": "Range: 24 Hours",
+        "props": [
+            {
+                "p": "ui_update",
+                "v": "{\"title\":\"State History (Last 24h)\",\"rangeLimit\":24,\"rangeLimitUnit\":\"hours\"}",
+                "vt": "json"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "x": 280,
+        "y": 480,
+        "wires": [
+            [
+                "80d2e762b97bdcfa"
+            ]
+        ]
+    },
+    {
+        "id": "c8d2a91b4e701234",
+        "type": "debug",
+        "z": "2af30d41037b7c12",
+        "name": "Timeline / Click Output",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 800,
+        "y": 240,
+        "wires": []
     },
     {
         "id": "2a4951f74f962305",
