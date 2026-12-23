@@ -12,6 +12,10 @@
     "type": "git",
     "url": "https://github.com/cgjgh/node-red-dashboard-2-ui-state-timeline.git"
   },
+  "bugs": {
+    "url": "https://github.com/cgjgh/node-red-dashboard-2-ui-state-timeline/issues"
+  },
+  "homepage": "https://github.com/cgjgh/node-red-dashboard-2-ui-state-timeline#readme",
   "license": "Apache-2.0",
   "exports": {
     "import": "./resources/ui-state-timeline.esm.js",
@@ -31,12 +35,16 @@
     "cy:open": "cypress open",
     "cy:run": "cypress run",
     "cy:server": "node-red -u ./cypress/fixtures/user-dir/ -p 1881",
-    "lint": "npm run lint:js && npm run lint:package",
-    "lint:fix": "npm run lint:js:fix && npm run lint:package:fix",
+    "lint": "npm run lint:js",
+    "lint:fix": "npm run lint:js:fix",
     "lint:js": "eslint --ext .js,.vue,.cjs,.mjs .",
-    "lint:js:fix": "yarn lint:js --fix",
-    "lint:package": "sort-package-json --check 'package.json'",
-    "lint:package:fix": "sort-package-json 'package.json'",
+    "lint:js:fix": "npm run lint:js -- --fix",
+    "test:unit": "node --test tests/*.test.mjs",
+    "test:ui": "vitest run",
+    "test": "npm run test:unit && npm run test:ui",
+    "test:e2e": "playwright test",
+    "workbench": "d2-workbench",
+    "dev:nodered": "d2-dev",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs"
@@ -46,7 +54,9 @@
     "vuex": "^4.1.0"
   },
   "devDependencies": {
+    "@cgjgh/node-red-dashboard-2-test-kit": "^0.2.0",
     "@vitejs/plugin-vue": "^5.0.4",
+    "@vue/test-utils": "^2.4.6",
     "cross-env": "^7.0.3",
     "cypress": "^14.2.0",
     "eslint": "^8.53.0",
@@ -59,11 +69,13 @@
     "eslint-plugin-promise": "^6.1.1",
     "eslint-plugin-vue": "^9.18.1",
     "eslint-plugin-vuetify": "^2.4.0",
+    "happy-dom": "^15.11.7",
     "node-red": "^4.0.9",
     "vite": "^5.0.13",
     "vite-plugin-css-injected-by-js": "^3.3.0",
     "vite-plugin-static-copy": "^1.0.6",
     "vitepress": "^1.6.3",
+    "vitest": "^2.1.8",
     "vuetify": "^3.7.6"
   },
   "engines": {
